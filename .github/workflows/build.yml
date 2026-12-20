@@ -1,61 +1,86 @@
-name: Build APK
+name: Build DocFlow APK
 
 on:
   push:
     paths:
-      - project.zip
+      - 'project.zip'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  JAVA_VERSION: '17'
+  GRADLE_VERSION: '8.9'
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Unzip project.zip
-        run: |
-          mkdir -p work
-          unzip -q project.zip -d work
-          if [ -f work/settings.gradle.kts ]; then
-            echo "BUILD_DIR=work" >> "$GITHUB_ENV"
-          else
-            DIR=$(dirname "$(find work -maxdepth 3 -name settings.gradle.kts | head -n 1)")
-            echo "BUILD_DIR=$DIR" >> "$GITHUB_ENV"
-          fi
-
-      - name: Set up Java 17
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: ${{ env.GRADLE_VERSION }}
 
-      - name: Build release APK
-        working-directory: ${{ env.BUILD_DIR }}
-        run: gradle assembleRelease --no-daemon
+      - name: Extract project.zip
+        run: |
+          test -f project.zip || { echo 'project.zip was not found in the repository root.'; exit 1; }
+          mkdir -p work
+          unzip -q project.zip -d work
+          SETTINGS_FILE=$(find work -maxdepth 4 -name settings.gradle.kts -print -quit)
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo 'Could not find settings.gradle.kts inside project.zip.'
+            find work -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+          echo "BUILD_DIR=$(dirname "$SETTINGS_FILE")" >> "$GITHUB_ENV"
 
-      - name: Publish release
+      - name: Build signed release APK
+        run: gradle -p "$BUILD_DIR" assembleRelease --no-daemon
+
+      - name: Locate APK
+        id: apk
+        run: |
+          APK=$(find "$BUILD_DIR/app/build/outputs/apk/release" -maxdepth 1 -type f -name '*.apk' -print -quit)
+          if [ -z "$APK" ]; then
+            echo 'Release APK was not generated.'
+            find "$BUILD_DIR/app/build/outputs" -type f -name '*.apk' || true
+            exit 1
+          fi
+          mkdir -p output
+          cp "$APK" output/DocFlow.apk
+          echo "path=output/DocFlow.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DocFlow-APK
+          path: output/DocFlow.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish APK to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK=$(find "$BUILD_DIR/app/build/outputs/apk/release" -name "*.apk" | head -n 1)
-          if [ -z "$APK" ]; then
-            echo "No APK found under $BUILD_DIR/app/build/outputs/apk/release"
-            find "$BUILD_DIR/app/build/outputs" -type f -name "*.apk" || true
-            exit 1
-          fi
-          echo "Using APK: $APK"
-          cp "$APK" docflow.apk
-          gh release create "build-${{ github.run_number }}" docflow.apk \
-            --repo "${{ github.repository }}" \
-            --title "Build ${{ github.run_number }}" \
-            --notes "DocFlow automated build" \
-            --latest
+          TAG="build-${GITHUB_RUN_ID}"
+          gh release create "$TAG" output/DocFlow.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "DocFlow build ${GITHUB_RUN_NUMBER}" \
+            --notes "Automated DocFlow release build from commit ${GITHUB_SHA}."
