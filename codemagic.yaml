@@ -1,0 +1,60 @@
+workflows:
+  docflow-android:
+    name: DocFlow Android APK
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+
+    environment:
+      vars:
+        GRADLE_VERSION: "8.9"
+
+    scripts:
+      - name: Check Java and Android SDK
+        script: |
+          java -version
+          echo "Android SDK: $ANDROID_SDK_ROOT"
+          test -n "$ANDROID_SDK_ROOT"
+
+      - name: Install Android SDK packages
+        script: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Extract DocFlow project archive
+        script: |
+          set -e
+          test -f "$CM_BUILD_DIR/project.zip" || {
+            echo "ERROR: project.zip must be in the GitHub repository root."
+            exit 1
+          }
+          mkdir -p "$CM_BUILD_DIR/work"
+          unzip -q "$CM_BUILD_DIR/project.zip" -d "$CM_BUILD_DIR/work"
+          SETTINGS_FILE=$(find "$CM_BUILD_DIR/work" -maxdepth 5 -name settings.gradle.kts -print -quit)
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle.kts was not found inside project.zip."
+            find "$CM_BUILD_DIR/work" -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+          BUILD_DIR=$(dirname "$SETTINGS_FILE")
+          echo "DOCFLOW_BUILD_DIR=$BUILD_DIR" >> "$CM_ENV"
+          echo "Found Gradle project at: $BUILD_DIR"
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$BUILD_DIR/local.properties"
+
+      - name: Install Gradle 8.9
+        script: |
+          set -e
+          curl -L --fail --retry 3 \
+            "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" \
+            -o "$CM_BUILD_DIR/gradle-${GRADLE_VERSION}-bin.zip"
+          unzip -q -o "$CM_BUILD_DIR/gradle-${GRADLE_VERSION}-bin.zip" -d "$CM_BUILD_DIR"
+          "$CM_BUILD_DIR/gradle-${GRADLE_VERSION}/bin/gradle" --version
+
+      - name: Build signed release APK
+        script: |
+          set -e
+          "$CM_BUILD_DIR/gradle-${GRADLE_VERSION}/bin/gradle" \
+            -p "$DOCFLOW_BUILD_DIR" assembleRelease --no-daemon
+
+    artifacts:
+      - work/**/app/build/outputs/apk/release/*.apk
