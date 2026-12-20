@@ -68,9 +68,7 @@ jobs:
       - name: Build release APK
         run: |
           gradle --no-daemon \
-            --refresh-dependencies \
             --max-workers=2 \
-            --retry=3 \
             assembleRelease
 
       - name: Upload APK
