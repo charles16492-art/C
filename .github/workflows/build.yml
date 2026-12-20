@@ -43,28 +43,6 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Configure Maven mirror
-        run: |
-          mkdir -p "$HOME/.gradle/init.d"
-
-          cat > "$HOME/.gradle/init.d/mirror.gradle" <<'EOF'
-          allprojects {
-              buildscript {
-                  repositories {
-                      maven {
-                          url 'https://maven.aliyun.com/repository/public/'
-                      }
-                  }
-              }
-
-              repositories {
-                  maven {
-                      url 'https://maven.aliyun.com/repository/public/'
-                  }
-              }
-          }
-          EOF
-
       - name: Build release APK
         run: |
           gradle --no-daemon \
