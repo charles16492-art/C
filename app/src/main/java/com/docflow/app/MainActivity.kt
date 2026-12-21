@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -22,16 +23,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.drawscope.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.text.TextStyle
 import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -733,7 +732,7 @@ fun ResultScreen(
             form = form,
             modifier = Modifier.drawWithContent {
                 frontLayer.record { this@drawWithContent.drawContent() }
-                drawLayer(frontLayer)
+                frontLayer.draw(this)
             }
         )
         Spacer(Modifier.height(16.dp))
@@ -741,7 +740,7 @@ fun ResultScreen(
             form = form,
             modifier = Modifier.drawWithContent {
                 backLayer.record { this@drawWithContent.drawContent() }
-                drawLayer(backLayer)
+                backLayer.draw(this)
             }
         )
 
@@ -758,8 +757,6 @@ fun ResultScreen(
             exportError = null
             scope.launch {
                 try {
-                    // toImageBitmap returns a hardware-backed bitmap on API 26+; copy to ARGB_8888
-                    // so PNG/PDF compress and canvas.drawBitmap both work.
                     val frontBitmap = frontLayer.toImageBitmap().asAndroidBitmap()
                         .copy(Bitmap.Config.ARGB_8888, false)
                         ?: error("front bitmap copy failed")
@@ -1003,11 +1000,6 @@ fun prettyDate(mmddyyyy: String): String {
     return "$d $mon $y"
 }
 
-/**
- * TD1 MRZ for the US passport card layout. Lines are 30 chars each.
- * Surname and given names come from the form; optional data is the
- * pass-system number if present.
- */
 fun buildMrz(form: DocForm): List<String> {
     val docNumber = form.docNumber.take(9)
     val dob = yymmdd(form.dob)
