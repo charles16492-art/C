@@ -58,11 +58,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-// Keep Java and Kotlin bytecode targets aligned for CI and local builds.
-tasks.withType<JavaCompile>().configureEach {
-    options.release.set(17)
-}
-
+// Keep Kotlin bytecode target aligned with sourceCompatibility/targetCompatibility above.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     kotlinOptions {
         jvmTarget = "17"
