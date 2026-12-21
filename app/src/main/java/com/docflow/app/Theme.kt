@@ -11,14 +11,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 
-val DmSans = FontFamily(Font(R.font.dmsans, weight = FontWeight.Normal))
-val Newsreader = FontFamily(Font(R.font.newsreader, weight = FontWeight.Normal))
+val DmSans = FontFamily.SansSerif
+val Newsreader = FontFamily.Serif
 
 class Pal(
     val dark: Boolean,
