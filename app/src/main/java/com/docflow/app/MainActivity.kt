@@ -1,5 +1,8 @@
 package com.docflow.app
 
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,14 +19,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.time.LocalDate
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.text.TextStyle
+import java.io.File
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,7 +74,7 @@ fun AppRoot() {
             onBack = { screen = Screen.DocCountry },
             onPick = {
                 docType = it
-                form = DocForm() // fresh random id
+                form = DocForm()
                 screen = Screen.DocSteps(1)
             }
         )
@@ -525,7 +538,6 @@ fun StepsScreen(
     }
 }
 
-
 @Composable
 fun SimpleDatePicker(title: String, minYear: Int, maxYear: Int, onPick: (Int, Int, Int) -> Unit, onDismiss: () -> Unit) {
     val p = pal()
@@ -701,6 +713,14 @@ fun ResultScreen(
     onHome: () -> Unit
 ) {
     val p = pal()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val frontLayer = rememberGraphicsLayer()
+    val backLayer = rememberGraphicsLayer()
+    var exporting by remember { mutableStateOf(false) }
+    var exportResult by remember { mutableStateOf<Exporter.Result?>(null) }
+    var exportError by remember { mutableStateOf<String?>(null) }
+
     Column(
         Modifier.fillMaxSize().background(p.bg).statusBarsPadding().padding(20.dp).verticalScroll(rememberScrollState())
     ) {
@@ -709,31 +729,94 @@ fun ResultScreen(
         Text("${country.flag}  ${docType.label}", color = p.muted, fontSize = 13.sp, fontFamily = DmSans)
         Spacer(Modifier.height(12.dp))
 
-        // FRONT
-        PassportFront(form)
+        PassportFront(
+            form = form,
+            modifier = Modifier.drawWithContent {
+                frontLayer.record { this@drawWithContent.drawContent() }
+                drawLayer(frontLayer)
+            }
+        )
         Spacer(Modifier.height(16.dp))
-        // BACK
-        PassportBack(form)
+        PassportBack(
+            form = form,
+            modifier = Modifier.drawWithContent {
+                backLayer.record { this@drawWithContent.drawContent() }
+                drawLayer(backLayer)
+            }
+        )
 
         Spacer(Modifier.height(16.dp))
-        Text(
-            "Sample preview only — document export is disabled.",
-            color = p.muted, fontSize = 12.sp, fontFamily = DmSans
-        )
+
+        if (exporting) {
+            Text("Exporting…", color = p.muted, fontSize = 12.sp, fontFamily = DmSans)
+            Spacer(Modifier.height(8.dp))
+        }
+
+        AccentBtn(if (exporting) "Exporting…" else "Export PNG + PDF") {
+            if (exporting) return@AccentBtn
+            exporting = true
+            exportError = null
+            scope.launch {
+                try {
+                    // toImageBitmap returns a hardware-backed bitmap on API 26+; copy to ARGB_8888
+                    // so PNG/PDF compress and canvas.drawBitmap both work.
+                    val frontBitmap = frontLayer.toImageBitmap().asAndroidBitmap()
+                        .copy(Bitmap.Config.ARGB_8888, false)
+                        ?: error("front bitmap copy failed")
+                    val backBitmap = backLayer.toImageBitmap().asAndroidBitmap()
+                        .copy(Bitmap.Config.ARGB_8888, false)
+                        ?: error("back bitmap copy failed")
+                    exportResult = withContext(Dispatchers.IO) {
+                        Exporter.save(context, frontBitmap, backBitmap, form)
+                    }
+                } catch (e: Exception) {
+                    exportError = e.message ?: e.javaClass.simpleName
+                } finally {
+                    exporting = false
+                }
+            }
+        }
+
+        exportError?.let {
+            Spacer(Modifier.height(10.dp))
+            Text("Export failed: $it", color = p.danger, fontSize = 12.sp, fontFamily = DmSans)
+        }
+
+        exportResult?.let { r ->
+            Spacer(Modifier.height(14.dp))
+            SoftBox(Modifier.fillMaxWidth()) {
+                Text("Saved", color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, fontFamily = DmSans)
+                Spacer(Modifier.height(8.dp))
+                Text(r.front.absolutePath, color = p.muted, fontSize = 10.sp, fontFamily = DmSans, lineHeight = 14.sp)
+                Text(r.back.absolutePath, color = p.muted, fontSize = 10.sp, fontFamily = DmSans, lineHeight = 14.sp)
+                Text(r.pdf.absolutePath, color = p.muted, fontSize = 10.sp, fontFamily = DmSans, lineHeight = 14.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlineBtn("Share PDF") { sharePdf(context, r.pdf) }
+        }
+
         Spacer(Modifier.height(10.dp))
         OutlineBtn("Back to home", onHome)
     }
 }
 
+private fun sharePdf(context: Context, file: File) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "application/pdf"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, "Share PDF"))
+}
 
 @Composable
-fun PassportFront(form: DocForm) {
+fun PassportFront(form: DocForm, modifier: Modifier = Modifier) {
     val navy = Color(0xFF0B2E6B)
     val label = Color(0xFF5C6B7A)
     val cream = Color(0xFFF4F0E4)
-    val star = Color(0xFFB8A06A)
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(cream)
@@ -830,19 +913,18 @@ fun PassportFront(form: DocForm) {
 }
 
 @Composable
-fun PassportBack(form: DocForm) {
+fun PassportBack(form: DocForm, modifier: Modifier = Modifier) {
     val teal = Color(0xFF2A6B7C)
     val paper = Color(0xFFE8F0F2)
     val mrzYellow = Color(0xFFF5E6A3)
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(paper)
             .border(1.dp, Color(0xFFB8C9CE), RoundedCornerShape(12.dp))
     ) {
         Box(Modifier.fillMaxWidth().padding(12.dp)) {
-            // corner codes
             Text(
                 form.cornerCode,
                 color = teal,
@@ -870,7 +952,6 @@ fun PassportBack(form: DocForm) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    // fake barcode
                     Column {
                         Row(Modifier.width(130.dp).height(30.dp), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
                             val pattern = listOf(2,1,3,1,2,1,1,3,2,1,2,1,3,1,2,1,1,2,3,1,2,1,3,1,1,2)
@@ -896,7 +977,6 @@ fun PassportBack(form: DocForm) {
                 }
             }
         }
-        // MRZ yellow band
         Column(
             Modifier
                 .fillMaxWidth()
@@ -923,27 +1003,33 @@ fun prettyDate(mmddyyyy: String): String {
     return "$d $mon $y"
 }
 
+/**
+ * TD1 MRZ for the US passport card layout. Lines are 30 chars each.
+ * Surname and given names come from the form; optional data is the
+ * pass-system number if present.
+ */
 fun buildMrz(form: DocForm): List<String> {
-    val id = form.docNumber.padEnd(9, '<').take(9)
-    val sex = form.sex.ifEmpty { "M" }
-    // dob YYMMDD
-    fun yymmdd(s: String): String {
-        val p = s.split("/")
-        if (p.size != 3) return "000000"
-        return p[2].takeLast(2) + p[0].padStart(2, '0') + p[1].padStart(2, '0')
-    }
+    val docNumber = form.docNumber.take(9)
     val dob = yymmdd(form.dob)
-    val exp = yymmdd(form.expiryDate)
-    val last = form.lastName.uppercase().replace(" ", "<").padEnd(20, '<').take(20)
-    val first = form.firstName.uppercase().replace(" ", "<").padEnd(15, '<').take(15)
-    val line1 = "IPUSA$id<<<<<<"
-    val line2 = "${dob}${sex}${exp}USA<<<<<<<<<<<"
-    val line3 = "$last<<$first<<<<<<<"
-    return listOf(
-        line1.take(30).padEnd(30, '<'),
-        line2.take(30).padEnd(30, '<'),
-        line3.take(30).padEnd(30, '<')
+    val expiry = yymmdd(form.expiryDate)
+    val sex = form.sex.ifEmpty { "M" }
+    val optional = form.passSystemNum.take(11)
+    return Mrz.td1(
+        docNumber = docNumber,
+        dob = dob,
+        sex = sex,
+        expiry = expiry,
+        nationality = "USA",
+        surname = form.lastName,
+        givenNames = form.firstName,
+        optionalData = optional,
     )
+}
+
+private fun yymmdd(mmddyyyy: String): String {
+    val p = mmddyyyy.split("/")
+    if (p.size != 3 || p[2].length != 4) return "000000"
+    return p[2].takeLast(2) + p[0].padStart(2, '0') + p[1].padStart(2, '0')
 }
 
 @Composable
